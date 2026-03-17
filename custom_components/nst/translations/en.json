@@ -1,0 +1,60 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to NST device",
+        "description": "Enter the network address for your NST processor.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "friendly_name": "Friendly name"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to connect to the NST device.",
+      "unknown": "Unexpected error occurred."
+    },
+    "abort": {
+      "already_configured": "This NST device is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "NST options",
+        "description": "Configure polling and output groups.",
+        "data": {
+          "poll_interval": "Poll interval (seconds)",
+          "preset_refresh_interval": "Preset refresh interval (seconds)",
+          "output_groups_json": "Output groups JSON"
+        }
+      }
+    },
+    "error": {
+      "invalid_output_groups_json": "Output groups JSON must be a valid JSON list."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "connection": {
+        "name": "Connection"
+      },
+      "device_type": {
+        "name": "Device type"
+      },
+      "inputs": {
+        "name": "Input channels"
+      },
+      "outputs": {
+        "name": "Output channels"
+      },
+      "active_preset_index": {
+        "name": "Active preset index"
+      },
+      "active_preset_name": {
+        "name": "Active preset name"
+      }
+    }
+  }
+}

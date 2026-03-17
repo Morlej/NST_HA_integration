@@ -1,0 +1,10 @@
+# Optional logging for troubleshooting this custom integration.
+logger:
+  logs:
+    custom_components.nst: debug
+
+# After installing custom_components/nst and restarting Home Assistant,
+# add the NST integration via UI (Settings > Devices & Services > Add Integration).
+# Then open the integration options and paste JSON from:
+#   examples/output_groups.example.json
+# into the "Output groups JSON" field.
