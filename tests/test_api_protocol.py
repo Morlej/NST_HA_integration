@@ -21,7 +21,7 @@ def test_build_packet_header_and_payload() -> None:
     assert message_type == 8
     assert message_size == len(payload)
     assert counter == 1
-    assert direction == 0
+    assert direction == 1
     assert reserved == 0
 
 

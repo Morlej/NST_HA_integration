@@ -47,15 +47,23 @@ class NstConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
             api = NstApiClient(host, port)
             try:
-                await api.get_device_info()
+                device = await api.get_device_info()
             except (NstCommunicationError, NstProtocolError, NstAckError):
                 errors["base"] = "cannot_connect"
             except Exception:  # noqa: BLE001
                 _LOGGER.exception("Unexpected exception validating NST device")
                 errors["base"] = "unknown"
             else:
-                title = user_input.get(CONF_FRIENDLY_NAME) or unique_id
-                return self.async_create_entry(title=title, data=user_input)
+                if not device.is_supported:
+                    errors["base"] = "unsupported_device"
+                    _LOGGER.warning(
+                        "Unsupported NST device type: %s (%s)",
+                        device.device_type_name,
+                        device.device_type,
+                    )
+                else:
+                    title = user_input.get(CONF_FRIENDLY_NAME) or device.device_name or unique_id
+                    return self.async_create_entry(title=title, data=user_input)
 
         schema = vol.Schema(
             {

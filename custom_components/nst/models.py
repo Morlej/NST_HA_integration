@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .const import DEVICE_TYPE_NAMES, SUPPORTED_DEVICE_TYPES
+
 
 @dataclass(slots=True)
 class DeviceInfo:
@@ -13,6 +15,14 @@ class DeviceInfo:
     num_inputs: int
     num_outputs: int
     device_name: str
+
+    @property
+    def device_type_name(self) -> str:
+        return DEVICE_TYPE_NAMES.get(self.device_type, f"Unknown ({self.device_type})")
+
+    @property
+    def is_supported(self) -> bool:
+        return self.device_type in SUPPORTED_DEVICE_TYPES
 
 
 @dataclass(slots=True)

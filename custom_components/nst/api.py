@@ -1,4 +1,4 @@
-"""NST UDP protocol client (read-only phase)."""
+"""NST UDP protocol client."""
 
 from __future__ import annotations
 
@@ -15,6 +15,10 @@ from .const import (
     CMD_GET_DEVICE_INFO,
     CMD_GET_PRESET_NAME,
     CMD_GET_PRESET_STATUS,
+    CMD_GLOBAL_MUTE,
+    CMD_RECALL_PRESET,
+    CMD_SET_GAIN,
+    CMD_SET_MUTE,
     GAIN_MAX_HUNDREDTH_DB,
     GAIN_MIN_HUNDREDTH_DB,
     HEADER_FORMAT,
@@ -24,6 +28,7 @@ from .const import (
     MSG_DIRECTION_REQUEST,
     UDP_BUFFER_SIZE,
     UDP_MAX_RETRIES,
+    UDP_TIMEOUT_PRESET_RECALL,
     UDP_TIMEOUT_SECONDS,
 )
 from .models import DeviceInfo
@@ -50,6 +55,7 @@ class NstApiClient:
         self._host = host
         self._port = port
         self._counter = 0
+        self._expected_channels: int | None = None
 
     def _next_counter(self) -> int:
         self._counter = (self._counter + 1) & 0xFFFFFFFF
@@ -65,9 +71,15 @@ class NstApiClient:
             0,
         ) + payload
 
-    async def _send_and_receive(self, packet: bytes, expected_message_type: int) -> bytes:
+    async def _send_and_receive(
+        self,
+        packet: bytes,
+        expected_message_type: int,
+        timeout: float | None = None,
+    ) -> bytes:
         loop = asyncio.get_running_loop()
         last_error: Exception | None = None
+        effective_timeout = timeout if timeout is not None else UDP_TIMEOUT_SECONDS
 
         for attempt in range(UDP_MAX_RETRIES + 1):
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -76,7 +88,7 @@ class NstApiClient:
                 sock.connect((self._host, self._port))
                 await loop.sock_sendall(sock, packet)
                 response = await asyncio.wait_for(
-                    loop.sock_recv(sock, UDP_BUFFER_SIZE), timeout=UDP_TIMEOUT_SECONDS
+                    loop.sock_recv(sock, UDP_BUFFER_SIZE), timeout=effective_timeout
                 )
                 return self._validate_response(response, expected_message_type)
             except TimeoutError as err:
@@ -150,6 +162,8 @@ class NstApiClient:
         device_type, num_inputs, num_outputs = struct.unpack("<III", payload[:12])
         name = self._decode_ascii_nt(payload[12:62])
 
+        self._expected_channels = num_inputs + num_outputs
+
         return DeviceInfo(
             device_type=device_type,
             num_inputs=num_inputs,
@@ -180,20 +194,48 @@ class NstApiClient:
 
         return names
 
+    def _has_count_prefix(self, payload: bytes, item_size: int) -> bool:
+        """Detect whether payload starts with a channel-count uint prefix.
+
+        Some firmware versions include a leading uint with the channel count,
+        others send raw channel data directly.  When we already know the
+        expected channel count from device info we use that; otherwise we fall
+        back to a size-based heuristic.
+        """
+        if len(payload) < 4:
+            return False
+        candidate_count = struct.unpack("<I", payload[:4])[0]
+        prefixed_size = 4 + candidate_count * item_size
+        raw_count = len(payload) // item_size if len(payload) % item_size == 0 else -1
+
+        if self._expected_channels is not None:
+            # Trust device info: if raw data matches expected channels, no prefix.
+            if raw_count == self._expected_channels:
+                return False
+            if candidate_count == self._expected_channels and len(payload) == prefixed_size:
+                return True
+
+        # Fallback: accept prefix only if sizes are consistent.
+        return len(payload) == prefixed_size
+
     async def get_channel_gains(self) -> list[int]:
         payload = await self._send_and_receive(self._build_packet(CMD_GET_CHANNEL_GAINS), 3)
 
         if len(payload) < 4:
             raise NstProtocolError("Channel gains payload too short")
 
-        total_channels = struct.unpack("<I", payload[:4])[0]
-        expected_len = 4 + (total_channels * 4)
-        if len(payload) != expected_len:
+        if self._has_count_prefix(payload, item_size=4):
+            total_channels = struct.unpack("<I", payload[:4])[0]
+            gains_blob = payload[4:]
+        elif len(payload) % 4 == 0:
+            total_channels = len(payload) // 4
+            gains_blob = payload
+        else:
             raise NstProtocolError(
-                f"Invalid channel gains payload size: {len(payload)} (expected {expected_len})"
+                f"Invalid channel gains payload size: {len(payload)}"
             )
 
-        gains = list(struct.unpack(f"<{total_channels}i", payload[4:]))
+        gains = list(struct.unpack(f"<{total_channels}i", gains_blob))
 
         for gain in gains:
             if gain < GAIN_MIN_HUNDREDTH_DB or gain > GAIN_MAX_HUNDREDTH_DB:
@@ -204,17 +246,14 @@ class NstApiClient:
     async def get_channel_mutes(self) -> list[bool]:
         payload = await self._send_and_receive(self._build_packet(CMD_GET_CHANNEL_MUTES), 4)
 
-        if len(payload) < 4:
+        if len(payload) < 1:
             raise NstProtocolError("Channel mutes payload too short")
 
-        total_channels = struct.unpack("<I", payload[:4])[0]
-        expected_len = 4 + total_channels
-        if len(payload) != expected_len:
-            raise NstProtocolError(
-                f"Invalid channel mutes payload size: {len(payload)} (expected {expected_len})"
-            )
+        if self._has_count_prefix(payload, item_size=1):
+            mutes_raw = payload[4:]
+        else:
+            mutes_raw = payload
 
-        mutes_raw = payload[4:]
         return [value == 0x01 for value in mutes_raw]
 
     async def get_preset_status(self) -> list[bool]:
@@ -267,3 +306,55 @@ class NstApiClient:
             names[idx] = name or f"Preset {idx + 1}"
 
         return names
+
+    # ---- Set commands ----
+
+    async def _send_set_command(
+        self, message_type: int, payload: bytes, timeout: float | None = None
+    ) -> None:
+        """Send a set command and validate the ACK response."""
+        await self._send_and_receive(
+            self._build_packet(message_type, payload), message_type, timeout=timeout
+        )
+
+    async def recall_preset(self, preset_index_0based: int) -> None:
+        """Recall a preset by zero-based index (command 1001)."""
+        payload = struct.pack("<I", preset_index_0based)
+        await self._send_set_command(
+            CMD_RECALL_PRESET, payload, timeout=UDP_TIMEOUT_PRESET_RECALL
+        )
+
+    async def set_channel_gain(
+        self, channel_pairs: Sequence[tuple[int, int]]
+    ) -> None:
+        """Set gain for one or more channels (command 1002).
+
+        Each pair is (channel_index_0based, gain_in_hundredths_of_db).
+        Gain range: -3000 (-30dB) to 1500 (+15dB).
+        """
+        count = len(channel_pairs)
+        payload = struct.pack("<I", count)
+        for channel_index, gain_hundredth_db in channel_pairs:
+            gain_clamped = max(
+                GAIN_MIN_HUNDREDTH_DB, min(GAIN_MAX_HUNDREDTH_DB, gain_hundredth_db)
+            )
+            payload += struct.pack("<Ii", channel_index, gain_clamped)
+        await self._send_set_command(CMD_SET_GAIN, payload)
+
+    async def set_channel_mute(
+        self, channel_pairs: Sequence[tuple[int, bool]]
+    ) -> None:
+        """Set mute for one or more channels (command 1003).
+
+        Each pair is (channel_index_0based, muted).
+        """
+        count = len(channel_pairs)
+        payload = struct.pack("<I", count)
+        for channel_index, muted in channel_pairs:
+            payload += struct.pack("<IB", channel_index, 0x01 if muted else 0x00)
+        await self._send_set_command(CMD_SET_MUTE, payload)
+
+    async def set_global_mute(self, muted: bool) -> None:
+        """Set global mute on or off (command 1006)."""
+        payload = struct.pack("B", 0x01 if muted else 0x00)
+        await self._send_set_command(CMD_GLOBAL_MUTE, payload)
