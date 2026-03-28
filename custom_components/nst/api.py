@@ -293,6 +293,19 @@ class NstApiClient:
 
         return self._decode_ascii_nt(response[4:68])
 
+    async def get_all_preset_names(self, count: int) -> dict[int, str]:
+        """Fetch names for every preset slot 0..count-1; return those with non-empty names."""
+        names: dict[int, str] = {}
+        for idx in range(count):
+            try:
+                name = await self.get_preset_name(idx)
+            except (NstCommunicationError, NstProtocolError, NstAckError) as err:
+                _LOGGER.debug("Failed to fetch preset name for index %s: %s", idx, err)
+                continue
+            if name:
+                names[idx] = name
+        return names
+
     async def get_preset_names_for_used(self, used_flags: Sequence[bool]) -> dict[int, str]:
         names: dict[int, str] = {}
         for idx, used in enumerate(used_flags):

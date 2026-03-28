@@ -205,6 +205,32 @@ async def test_read_preset_names_for_used(fake_device: FakeNstDevice) -> None:
 
 
 @pytest.mark.asyncio
+async def test_get_all_preset_names_returns_named_only(fake_device: FakeNstDevice) -> None:
+    """Verify get_all_preset_names fetches all slots and skips unnamed ones."""
+    client = NstApiClient("127.0.0.1", fake_device.port)
+
+    flags = await client.get_preset_status()
+    names = await client.get_all_preset_names(len(flags))
+
+    # Slots 0 and 2 have names; slots 1 and 3 are empty and should be excluded.
+    assert names == {0: "Live Show", 2: "Rehearsal"}
+
+
+@pytest.mark.asyncio
+async def test_get_all_preset_names_finds_named_unused(fake_device: FakeNstDevice) -> None:
+    """Verify get_all_preset_names discovers named presets even when not flagged as used."""
+    # Give slot 1 (currently unused) a custom name — simulates device with stale used-flags.
+    fake_device.preset_names[1] = "Soundcheck"
+
+    client = NstApiClient("127.0.0.1", fake_device.port)
+    flags = await client.get_preset_status()
+    names = await client.get_all_preset_names(len(flags))
+
+    assert 1 in names
+    assert names[1] == "Soundcheck"
+
+
+@pytest.mark.asyncio
 async def test_read_full_device_state(fake_device: FakeNstDevice) -> None:
     """End-to-end: read all device state in one go, as the coordinator would."""
     client = NstApiClient("127.0.0.1", fake_device.port)

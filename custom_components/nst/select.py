@@ -49,20 +49,25 @@ class NstPresetSelect(CoordinatorEntity[NstDataCoordinator], SelectEntity):
     @property
     def device_info(self):
         data: CoordinatorSnapshot = self.coordinator.data
-        model = f"Type {data.device_info.device_type}"
+        model = data.device_info.device_type_name
         return make_device_info(self._entry, model=model)
 
     def _update_options(self) -> None:
         self._preset_map: dict[str, int] = {}
+        self._index_to_label: dict[int, str] = {}
         options: list[str] = []
         for preset in self.coordinator.data.used_presets:
             label = f"{preset.index_1based}: {preset.name}"
             options.append(label)
             self._preset_map[label] = preset.index_0based
+            self._index_to_label[preset.index_0based] = label
         self._attr_options = options
 
     def _handle_coordinator_update(self) -> None:
         self._update_options()
+        active_index = self.coordinator.data.active_preset_index
+        if active_index is not None:
+            self._attr_current_option = self._index_to_label.get(active_index)
         super()._handle_coordinator_update()
 
     async def async_select_option(self, option: str) -> None:
@@ -72,6 +77,11 @@ class NstPresetSelect(CoordinatorEntity[NstDataCoordinator], SelectEntity):
             _LOGGER.warning("Unknown preset option: %s", option)
             return
         await self.coordinator.api.recall_preset(index)
+        preset = next(
+            (p for p in self.coordinator.data.used_presets if p.index_0based == index),
+            None,
+        )
+        self.coordinator.record_active_preset(index, preset.name if preset else option)
         self._attr_current_option = option
         self.async_write_ha_state()
         await self.coordinator.async_request_refresh()

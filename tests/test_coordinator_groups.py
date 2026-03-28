@@ -1,8 +1,9 @@
-"""Tests for group resolution and state calculations."""
+"""Tests for group resolution, state calculations, and coordinator helpers."""
 
 from __future__ import annotations
 
 import importlib.util
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -46,3 +47,38 @@ def test_compute_group_states() -> None:
 
     assert states["g1"].volume_db == -9.0
     assert states["g1"].muted is True
+
+
+def _make_coordinator() -> NstDataCoordinator:
+    """Build a coordinator with minimal mocked dependencies (no HA event loop needed)."""
+    hass = MagicMock()
+    api = MagicMock()
+    entry = MagicMock()
+    entry.options = {}
+    coord = NstDataCoordinator.__new__(NstDataCoordinator)
+    coord.hass = hass
+    coord.api = api
+    coord.entry = entry
+    coord._active_preset_index = None
+    coord._active_preset_name = None
+    return coord
+
+
+def test_record_active_preset_stores_values() -> None:
+    coord = _make_coordinator()
+    assert coord._active_preset_index is None
+    assert coord._active_preset_name is None
+
+    coord.record_active_preset(2, "Rehearsal")
+
+    assert coord._active_preset_index == 2
+    assert coord._active_preset_name == "Rehearsal"
+
+
+def test_record_active_preset_updates_on_repeat_recall() -> None:
+    coord = _make_coordinator()
+    coord.record_active_preset(0, "Live Show")
+    coord.record_active_preset(2, "Rehearsal")
+
+    assert coord._active_preset_index == 2
+    assert coord._active_preset_name == "Rehearsal"

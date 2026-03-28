@@ -101,7 +101,7 @@ class NstBaseEntity(CoordinatorEntity[NstDataCoordinator]):
     @property
     def device_info(self):
         data: CoordinatorSnapshot = self.coordinator.data
-        model = f"Type {data.device_info.device_type}"
+        model = data.device_info.device_type_name
         return make_device_info(self._entry, model=model)
 
 
@@ -130,7 +130,7 @@ class NstStaticSensor(NstBaseEntity, SensorEntity):
         if key == "connection":
             return "connected"
         if key == "device_type":
-            return data.device_info.device_type
+            return data.device_info.device_type_name
         if key == "inputs":
             return data.device_info.num_inputs
         if key == "outputs":

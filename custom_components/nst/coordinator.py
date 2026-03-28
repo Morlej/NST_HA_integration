@@ -52,6 +52,8 @@ class NstDataCoordinator(DataUpdateCoordinator[CoordinatorSnapshot]):
         self._used_flags: list[bool] = []
         self._preset_names: dict[int, str] = {}
         self._last_slow_poll_ts = 0.0
+        self._active_preset_index: int | None = None
+        self._active_preset_name: str | None = None
 
         super().__init__(
             hass,
@@ -82,17 +84,17 @@ class NstDataCoordinator(DataUpdateCoordinator[CoordinatorSnapshot]):
             ):
                 self._channel_names = await self.api.get_channel_names()
                 self._used_flags = await self.api.get_preset_status()
-                self._preset_names = await self.api.get_preset_names_for_used(self._used_flags)
+                self._preset_names = await self.api.get_all_preset_names(len(self._used_flags))
                 self._last_slow_poll_ts = now
 
             used_presets = [
                 PresetEntry(
                     index_0based=idx,
                     index_1based=idx + 1,
-                    name=self._preset_names.get(idx, f"Preset {idx + 1}"),
+                    name=self._preset_names[idx],
                 )
                 for idx, used in enumerate(self._used_flags)
-                if used
+                if used or idx in self._preset_names
             ]
 
             resolved_groups, invalid_groups = self._resolve_groups(
@@ -108,14 +110,19 @@ class NstDataCoordinator(DataUpdateCoordinator[CoordinatorSnapshot]):
                 gains_hundredth_db=gains,
                 mutes=mutes,
                 used_presets=used_presets,
-                active_preset_index=None,
-                active_preset_name=None,
+                active_preset_index=self._active_preset_index,
+                active_preset_name=self._active_preset_name,
                 resolved_groups=resolved_groups,
                 group_states=group_states,
                 invalid_groups=invalid_groups,
             )
         except (NstCommunicationError, NstProtocolError, NstAckError, OSError) as err:
             raise UpdateFailed(f"NST communication/parsing error: {err}") from err
+
+    def record_active_preset(self, index_0based: int, name: str) -> None:
+        """Persist the last successfully recalled preset so entities can reflect it."""
+        self._active_preset_index = index_0based
+        self._active_preset_name = name
 
     @staticmethod
     def _resolve_groups(
