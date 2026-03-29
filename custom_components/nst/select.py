@@ -49,7 +49,7 @@ class NstPresetSelect(CoordinatorEntity[NstDataCoordinator], SelectEntity):
     @property
     def device_info(self):
         data: CoordinatorSnapshot = self.coordinator.data
-        model = f"Type {data.device_info.device_type}"
+        model = data.device_info.device_type_name
         return make_device_info(self._entry, model=model)
 
     def _update_options(self) -> None:
@@ -72,6 +72,7 @@ class NstPresetSelect(CoordinatorEntity[NstDataCoordinator], SelectEntity):
             _LOGGER.warning("Unknown preset option: %s", option)
             return
         await self.coordinator.api.recall_preset(index)
+        self.coordinator.set_active_preset(index, option)
         self._attr_current_option = option
         self.async_write_ha_state()
         await self.coordinator.async_request_refresh()

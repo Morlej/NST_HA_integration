@@ -294,16 +294,23 @@ class NstApiClient:
         return self._decode_ascii_nt(response[4:68])
 
     async def get_preset_names_for_used(self, used_flags: Sequence[bool]) -> dict[int, str]:
+        """Fetch preset names for all slots.
+
+        A slot is included if it is flagged as used by the device, OR if the
+        device returns a non-empty name for it (handles firmware that doesn't
+        reliably set the used flag).
+        """
         names: dict[int, str] = {}
         for idx, used in enumerate(used_flags):
-            if not used:
-                continue
             try:
                 name = await self.get_preset_name(idx)
             except (NstCommunicationError, NstProtocolError, NstAckError) as err:
+                if not used:
+                    continue
                 _LOGGER.debug("Failed to fetch preset name for index %s: %s", idx, err)
                 name = ""
-            names[idx] = name or f"Preset {idx + 1}"
+            if used or name:
+                names[idx] = name or f"Preset {idx + 1}"
 
         return names
 
